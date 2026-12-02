@@ -19,7 +19,7 @@ implementation
 
 uses System.Generics.Collections, System.SyncObjs, System.SysUtils, Winapi.Windows,
   PluginFilterTable, Illumination_Paths, Illumination_Parameters, Illumination_GPU,
-  Illumination_Capture, Illumination_Editor;
+  Illumination_Capture, Illumination_Editor, Illumination_Presets;
 
 type
   TIlluminationSession = class
@@ -59,6 +59,7 @@ end;
 procedure TIlluminationSession.Render(Video: PFILTER_PROC_VIDEO);
 var
   Serialized: string;
+  PresetIndex: Integer;
   CaptureBackground: Boolean;
 begin
   Serialized := ReadPathData;
@@ -70,9 +71,12 @@ begin
       FPathData := Serialized;
       FGPU.InvalidateLayout;
     end;
+    PresetIndex := ReadPathPresetIndex;
+    // 旧プロジェクトも、軌跡データが未設定のときだけ初期の星を描画する。
+    if (PresetIndex < 0) and (FPathData = '') then PresetIndex := StarPresetIndex;
     // シーンチェンジやモーションブラーの参照フレームで編集中の背景を上書きしない。
     CaptureBackground := (Video^.Scene = nil) or ((Video^.Scene^.Flag and 1) = 0);
-    FGPU.Render(Video, FPaths, FPathData = '', ReadSettings, CaptureBackground);
+    FGPU.Render(Video, FPaths, PresetIndex, ReadSettings, CaptureBackground);
   finally
     FLock.Release;
   end;
@@ -96,8 +100,9 @@ var
   Info: PEDIT_INFO;
   Session: TIlluminationSession;
   Current: PAnsiChar;
-  Json: string;
-  Updated: UTF8String;
+  UseCustomPaths: Boolean;
+  CustomOptionText: UTF8String;
+  Previous, Updated: UTF8String;
   Paths: TIlluminationPaths;
   Background: TIlluminationPreview;
   HostWindow: HWND;
@@ -108,12 +113,20 @@ begin
       not Assigned(Edit^.GetObjectItemValue) or not Assigned(Edit^.SetObjectItemValue) then
       raise EInvalidOp.Create('編集対象を取得できませんでした。');
 
+    Current := Edit^.GetObjectItemValue(Obj, Effect, PathPresetItemName);
+    if Current = nil then
+      raise EInvalidOp.Create('軌跡プリセットを取得できませんでした。');
+    // 編集 API の select 項目はエイリアスと同じく選択肢名を読み書きする。
+    CustomOptionText := UTF8String(CustomPathOptionName);
+    UseCustomPaths := UTF8String(Current) = CustomOptionText;
     Current := Edit^.GetObjectItemValue(Obj, Effect, PathItemName);
-    Json := string(UTF8String(Current));
+    Previous := UTF8String(Current);
     Paths := nil;
-    if (Json <> '') and not TryReadPaths(Json, Paths) then
+    if UseCustomPaths and (Previous <> '') and
+      not TryReadPaths(string(Previous), Paths) then
       raise EInvalidOp.Create('保存済みの軌跡データを読み込めませんでした。');
 
+    Background := Default(TIlluminationPreview);
     if Assigned(Edit^.FindEffect) and Assigned(Edit^.GetEffectID) then
     begin
       EffectHandle := Edit^.FindEffect(Obj, Effect);
@@ -129,17 +142,27 @@ begin
       end;
     end;
     Info := PEDIT_INFO(Edit^.Info);
-    if (Background.CanvasWidth <= 0) and (Info <> nil) then
+    if ((Background.CanvasWidth <= 0) or (Background.CanvasHeight <= 0)) and
+      (Info <> nil) then
     begin
       Background.CanvasWidth := Info^.Width;
       Background.CanvasHeight := Info^.Height;
     end;
 
-    // 閉じた時点の軌跡を保存する。空の軌跡も JSON で初期スターと区別する。
+    // プリセットの編集中はホスト値を保ち、閉じたときに空の軌跡も JSON で保存する。
     EditIlluminationPaths(HostWindow, Background, Paths);
     Updated := UTF8String(WritePaths(Paths));
-    if not Edit^.SetObjectItemValue(Obj, Effect, PathItemName, PAnsiChar(Updated)) then
-      raise EInvalidOp.Create('軌跡をAviUtl2へ保存できませんでした。');
+    if (Updated <> Previous) and
+      not Edit^.SetObjectItemValue(Obj, Effect, PathItemName, PAnsiChar(Updated)) then
+      raise EInvalidOp.Create('軌跡を AviUtl2 へ保存できませんでした。');
+    if not UseCustomPaths and
+      not Edit^.SetObjectItemValue(Obj, Effect, PathPresetItemName, PAnsiChar(CustomOptionText)) then
+    begin
+      if (Updated <> Previous) and
+        not Edit^.SetObjectItemValue(Obj, Effect, PathItemName, PAnsiChar(Previous)) then
+        raise EInvalidOp.Create('手描きに切り替えられず、以前の軌跡も復元できませんでした。');
+      raise EInvalidOp.Create('軌跡プリセットを手描きに切り替えられませんでした。');
+    end;
   except
     on E: Exception do
       MessageBox(HostWindow, PWideChar(E.Message), 'イルミネーション', MB_OK or MB_ICONERROR);

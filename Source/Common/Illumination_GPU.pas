@@ -21,7 +21,7 @@ type
     FSampler: ID3D11SamplerState;
     FDimBlend, FOverBlend, FGlowBlend: ID3D11BlendState;
     FConstants, FLamps, FWires: ID3D11Buffer;
-    FLampCount, FWireCount, FWidth, FHeight: Integer;
+    FLampCount, FWireCount, FWidth, FHeight, FLayoutPreset: Integer;
     FSpacing: Single;
     FLayoutDirty: Boolean;
     FWork: ID3D11Texture2D;
@@ -38,8 +38,8 @@ type
     procedure MakePipeline;
     procedure MakeWorkTexture(Width, Height: Integer; Format: DXGI_FORMAT);
     procedure MakeGlowLayer(Width, Height: Integer);
-    procedure UpdateLayout(const Paths: TIlluminationPaths; Width, Height: Integer;
-      Spacing: Single);
+    procedure UpdateLayout(const Paths: TIlluminationPaths;
+      PresetIndex, Width, Height: Integer; Spacing: Single);
     procedure SetViewport(Width, Height: Integer);
     procedure DrawScreen(const Target: ID3D11RenderTargetView;
       const Shader: ID3D11PixelShader; const Blend: ID3D11BlendState);
@@ -51,8 +51,9 @@ type
     // 保存済みの軌跡が更新された時に次回の頂点再生成を予約する。
     procedure InvalidateLayout;
     // 共有セッションのロック中に呼ぶ。ホスト所有画像は描画コールバック中だけ借用する。
+    // PresetIndex が負の場合は、渡された手描きの Paths を使う。
     procedure Render(Video: PFILTER_PROC_VIDEO; const Paths: TIlluminationPaths;
-      UseDefaultStar: Boolean; const Settings: TIlluminationSettings;
+      PresetIndex: Integer; const Settings: TIlluminationSettings;
       CaptureBackground: Boolean);
     // セッションの排他制御下で、呼出元所有のプレビューを返す。
     function CopyPreview(out Preview: TIlluminationPreview): Boolean;
@@ -355,7 +356,7 @@ begin
 end;
 
 procedure TIlluminationGPU.UpdateLayout(const Paths: TIlluminationPaths;
-  Width, Height: Integer; Spacing: Single);
+  PresetIndex, Width, Height: Integer; Spacing: Single);
 var
   Layout: TIlluminationLayout;
 
@@ -374,8 +375,12 @@ var
   end;
 begin
   if not FLayoutDirty and (Width = FWidth) and (Height = FHeight) and
-    (Spacing = FSpacing) then Exit;
-  Layout := BuildLayout(Paths, Width, Height, Spacing);
+    (Spacing = FSpacing) and (PresetIndex = FLayoutPreset) then Exit;
+  FLayoutDirty := True;
+  if PresetIndex >= 0 then
+    Layout := BuildLayout(MakePreset(PresetIndex, Width, Height), Width, Height, Spacing)
+  else
+    Layout := BuildLayout(Paths, Width, Height, Spacing);
   FLamps := nil;
   FWires := nil;
   FLampCount := Length(Layout.Lamps);
@@ -387,6 +392,7 @@ begin
   FWidth := Width;
   FHeight := Height;
   FSpacing := Spacing;
+  FLayoutPreset := PresetIndex;
   FLayoutDirty := False;
 end;
 
@@ -518,7 +524,7 @@ begin
 end;
 
 procedure TIlluminationGPU.Render(Video: PFILTER_PROC_VIDEO;
-  const Paths: TIlluminationPaths; UseDefaultStar: Boolean;
+  const Paths: TIlluminationPaths; PresetIndex: Integer;
   const Settings: TIlluminationSettings; CaptureBackground: Boolean);
 var
   Image: ID3D11Texture2D;
@@ -560,11 +566,7 @@ begin
   Image.GetDevice(Device);
   SelectDevice(Device);
   MakePipeline;
-  if UseDefaultStar and (FLayoutDirty or (FWidth <> Width) or (FHeight <> Height) or
-    (FSpacing <> Settings.Spacing)) then
-    UpdateLayout(MakePreset(StarPresetIndex, Width, Height), Width, Height, Settings.Spacing)
-  else
-    UpdateLayout(Paths, Width, Height, Settings.Spacing);
+  UpdateLayout(Paths, PresetIndex, Width, Height, Settings.Spacing);
 
   DrawEffect := (Settings.Brightness < 1) or (FLampCount > 0) or
     ((FWireCount > 0) and (Settings.WireKind <> 0));

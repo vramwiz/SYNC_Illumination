@@ -24,6 +24,8 @@ type
 function TryReadPaths(const Json: string; out Paths: TIlluminationPaths): Boolean;
 // 点列、順序、閉鎖状態をロケールに依存しない JSON として返す。
 function WritePaths(const Paths: TIlluminationPaths): string;
+// P と線分 AB の最短距離を、渡された座標と同じ単位で返す。
+function SegmentDistance(const P, A, B: TPointF): Single;
 // 正規化座標の入力を実画像のピクセル間隔で平滑化・簡略化する。
 function FreehandPath(const Points: TArray<TPointF>; Width, Height: Integer;
   Closed: Boolean): TIlluminationPath;

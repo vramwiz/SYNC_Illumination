@@ -17,7 +17,7 @@ implementation
 uses System.Classes, System.Types, System.Math, System.SysUtils,
   System.Generics.Collections, Vcl.Controls, Vcl.StdCtrls, Vcl.ExtCtrls,
   Vcl.Forms, Vcl.Graphics, Vcl.Dialogs, Vcl.Menus, System.UITypes,
-  Winapi.Dwmapi, Illumination_Presets;
+  Winapi.Dwmapi;
 
 const
   MaxUndo = 40;
@@ -32,12 +32,21 @@ const
   SecondaryTextColor = TColor($BEB3A9);
   DisabledTextColor = TColor($8A837B);
   HighlightColor = TColor($EBCA81);
+  PathColor = TColor($E5D86B);
+  SelectedPathColor = TColor($70ACFF);
+
+type
+  TPathTool = (ptFreehand, ptPoints, ptSelect);
+
+const
+  ToolNames: array[TPathTool] of string = ('自由線描画', '点指定描画', '選択');
 
 type
   TUndoState = record
     // 確定軌跡は編集時に配列を取り替えるため、履歴との共有中は要素を書き換えない。
     Paths: TIlluminationPaths;
     Pending: TArray<TPointF>;
+    DraftTool: TPathTool;
   end;
 
   TPathCanvas = class(TCustomControl)
@@ -47,7 +56,9 @@ type
     FPending: TList<TPointF>;
     FBitmap: TBitmap;
     FImageWidth, FImageHeight: Integer;
-    FPointMode, FFreeDrawing, FPanning: Boolean;
+    FTool: TPathTool;
+    FSelectedPath: Integer;
+    FFreeDrawing, FPanning: Boolean;
     FLastMouse: TPoint;
     FPan: TPointF;
     FZoom: Single;
@@ -56,6 +67,8 @@ type
     function ImagePoint(const Position: TPoint): TPointF;
     function ScreenPoint(const P: TPointF; const View: TRectF): TPoint;
     function CanCloseAt(const Position: TPoint): Boolean;
+    function FindPathAt(const Position: TPointF): Integer;
+    procedure UpdateCursor;
     procedure AddSample(const Position: TPoint; MinDistance: Single);
     procedure Remember(KeepDraft: Boolean);
     procedure RefreshEditor;
@@ -78,11 +91,11 @@ type
     procedure Load(const Preview: TIlluminationPreview; const Paths: TIlluminationPaths);
     // 表示位置と倍率を戻す。軌跡の座標は表示変換から独立する。
     procedure ResetView;
-    procedure SetPointMode(Value: Boolean);
+    procedure SetTool(Value: TPathTool);
     function AddPaths(const Paths: TIlluminationPaths): Boolean;
     // 入力中の点を補間して独立した軌跡に変換し、確定できた時だけ下書きを消す。
     function CommitDraft(Closed: Boolean): Boolean;
-    procedure AddPreset(Index: Integer);
+    procedure DeleteSelected;
     procedure Undo;
     procedure Clear;
     property Paths: TIlluminationPaths read FPaths;
@@ -94,8 +107,9 @@ type
     FCanvas: TPathCanvas;
     FMenu: TPopupMenu;
     FMenuBrush: HBRUSH;
-    FFreeMode, FPointMode, FFinish, FClosePath, FUndo, FClear: TMenuItem;
-    FStatus: TLabel;
+    FTools: array[TPathTool] of TMenuItem;
+    FFinish, FClosePath, FDelete, FUndo, FClear: TMenuItem;
+    FHint, FStatus: TLabel;
     function AddMenuItem(Parent: TMenuItem; const Name: string;
       Click: TNotifyEvent = nil): TMenuItem;
     procedure BuildMenu;
@@ -109,7 +123,7 @@ type
     procedure ClickClosePath(Sender: TObject);
     procedure ClickUndo(Sender: TObject);
     procedure ClickClear(Sender: TObject);
-    procedure ClickPreset(Sender: TObject);
+    procedure ClickDelete(Sender: TObject);
     procedure ClickFit(Sender: TObject);
     procedure EditorKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
     procedure EditorCloseQuery(Sender: TObject; var CanClose: Boolean);
@@ -130,6 +144,7 @@ begin
   DoubleBuffered := True;
   TabStop := True;
   Cursor := crCross;
+  FSelectedPath := -1;
   FZoom := 1;
   FUndo := TList<TUndoState>.Create;
   FPending := TList<TPointF>.Create;
@@ -283,6 +298,7 @@ var
   View: TRectF;
   Dest: TRect;
   Blend: BLENDFUNCTION;
+  I: Integer;
   Path, Draft: TIlluminationPath;
   Points: TArray<TPointF>;
 begin
@@ -301,9 +317,16 @@ begin
     Winapi.Windows.AlphaBlend(Canvas.Handle, Dest.Left, Dest.Top, Dest.Width, Dest.Height,
       FBitmap.Canvas.Handle, 0, 0, FBitmap.Width, FBitmap.Height, Blend);
   end;
-  for Path in FPaths do DrawPath(Path.Points, View, Path.Closed, TColor($E5D86B));
+  for I := 0 to High(FPaths) do
+    if I <> FSelectedPath then
+      DrawPath(FPaths[I].Points, View, FPaths[I].Closed, PathColor);
+  if FSelectedPath >= 0 then
+  begin
+    Path := FPaths[FSelectedPath];
+    DrawPath(Path.Points, View, Path.Closed, SelectedPathColor);
+  end;
   Points := FPending.ToArray;
-  if FPointMode then
+  if FTool = ptPoints then
   begin
     if Length(Points) > 1 then
     begin
@@ -337,14 +360,54 @@ begin
   RefreshEditor;
 end;
 
-procedure TPathCanvas.SetPointMode(Value: Boolean);
+procedure TPathCanvas.UpdateCursor;
 begin
-  if Value = FPointMode then Exit;
-  if FPending.Count > 1 then
-    if not CommitDraft(False) then Exit;
+  if FPanning then Cursor := crSizeAll
+  else if FTool = ptSelect then Cursor := crArrow
+  else Cursor := crCross;
+end;
+
+procedure TPathCanvas.SetTool(Value: TPathTool);
+begin
+  if Value = FTool then Exit;
+  if (FPending.Count > 1) and not CommitDraft(False) then Exit;
   FPending.Clear;
-  FPointMode := Value;
+  FSelectedPath := -1;
+  FTool := Value;
+  UpdateCursor;
   RefreshEditor;
+end;
+
+function TPathCanvas.FindPathAt(const Position: TPointF): Integer;
+var
+  View: TRectF;
+  Path: TIlluminationPath;
+  A, B: TPointF;
+  I, J, PointCount: Integer;
+  Distance, Nearest: Single;
+begin
+  Result := -1;
+  View := ImageRect;
+  Nearest := ScaleValue(8);
+  // 表示座標で判定し、線が重なったときは手前に描いた軌跡を選ぶ。
+  for I := 0 to High(FPaths) do
+  begin
+    Path := FPaths[I];
+    PointCount := Length(Path.Points);
+    if PointCount < 2 then Continue;
+    A := ScreenPoint(Path.Points[0], View);
+    for J := 1 to PointCount - 1 + Ord(Path.Closed) do
+    begin
+      B := ScreenPoint(Path.Points[J mod PointCount], View);
+      Distance := SegmentDistance(Position, A, B);
+      if Distance <= Nearest then
+      begin
+        Nearest := Distance;
+        Result := I;
+      end;
+      A := B;
+    end;
+  end;
 end;
 
 function TPathCanvas.CanCloseAt(const Position: TPoint): Boolean;
@@ -381,14 +444,20 @@ begin
     SetFocus;
     FPanning := True;
     FLastMouse := Point(X,Y);
-    Cursor := crSizeAll;
+    UpdateCursor;
     MouseCapture := True;
     Exit;
   end;
-  if (Button <> mbLeft) or FPanning or
-    not ImageRect.Contains(PointF(X,Y)) then Exit;
+  if (Button <> mbLeft) or FPanning then Exit;
   SetFocus;
-  if FPointMode then
+  if FTool = ptSelect then
+  begin
+    FSelectedPath := FindPathAt(PointF(X,Y));
+    RefreshEditor;
+    Exit;
+  end;
+  if not ImageRect.Contains(PointF(X,Y)) then Exit;
+  if FTool = ptPoints then
   begin
     if CanCloseAt(Point(X,Y)) then CommitDraft(True)
     else if ssDouble in Shift then CommitDraft(False)
@@ -412,7 +481,7 @@ begin
     if not (ssMiddle in Shift) then
     begin
       FPanning := False;
-      Cursor := crCross;
+      UpdateCursor;
     end else
     begin
       FPan := FPan + PointF(X-FLastMouse.X,Y-FLastMouse.Y);
@@ -435,7 +504,7 @@ begin
   begin
     FPanning := False;
     MouseCapture := False;
-    Cursor := crCross;
+    UpdateCursor;
   end;
   if FFreeDrawing and (Button = mbLeft) then
   begin
@@ -458,7 +527,7 @@ begin
   if FPanning then
   begin
     FPanning := False;
-    Cursor := crCross;
+    UpdateCursor;
   end;
   MouseCapture := False;
   inherited;
@@ -469,7 +538,11 @@ procedure TPathCanvas.Remember(KeepDraft: Boolean);
 var State: TUndoState;
 begin
   State.Paths := FPaths;
-  if KeepDraft then State.Pending := FPending.ToArray;
+  if KeepDraft then
+  begin
+    State.Pending := FPending.ToArray;
+    State.DraftTool := FTool;
+  end;
   if FUndo.Count = MaxUndo then FUndo.Delete(0);
   FUndo.Add(State);
 end;
@@ -499,7 +572,7 @@ var Path: TIlluminationPath;
 begin
   Result := False;
   if FPending.Count < 2 then Exit;
-  if FPointMode then Path := PointPath(FPending.ToArray, FImageWidth, FImageHeight, Closed)
+  if FTool = ptPoints then Path := PointPath(FPending.ToArray, FImageWidth, FImageHeight, Closed)
   else Path := FreehandPath(FPending.ToArray, FImageWidth, FImageHeight, Closed);
   if Length(Path.Points) < 2 then Exit;
   Result := AddPaths(TIlluminationPaths.Create(Path));
@@ -507,10 +580,14 @@ begin
   RefreshEditor;
 end;
 
-procedure TPathCanvas.AddPreset(Index: Integer);
+procedure TPathCanvas.DeleteSelected;
 begin
-  if (FPending.Count >= 2) and not CommitDraft(False) then Exit;
-  AddPaths(MakePreset(Index, FImageWidth, FImageHeight));
+  if FSelectedPath < 0 then Exit;
+  Remember(False);
+  // 履歴側が保持する配列を変更せず、残る軌跡の順序を保つ。
+  FPaths := Copy(FPaths, 0, FSelectedPath) +
+    Copy(FPaths, FSelectedPath+1, Length(FPaths)-FSelectedPath-1);
+  FSelectedPath := -1;
   RefreshEditor;
 end;
 
@@ -523,7 +600,13 @@ begin
     State := FUndo.Last;
     FUndo.Delete(FUndo.Count-1);
     FPaths := State.Paths;
-    FPending.AddRange(State.Pending);
+    FSelectedPath := -1;
+    if Length(State.Pending) > 0 then
+    begin
+      FPending.AddRange(State.Pending);
+      FTool := State.DraftTool;
+      UpdateCursor;
+    end;
   end;
   RefreshEditor;
 end;
@@ -533,6 +616,7 @@ begin
   if (Length(FPaths) = 0) and (FPending.Count = 0) then Exit;
   Remember(True);
   FPaths := nil;
+  FSelectedPath := -1;
   FPending.Clear;
   RefreshEditor;
 end;
@@ -541,7 +625,6 @@ constructor TPathEditor.CreateEditor(OwnerWindow: HWND;
   const Preview: TIlluminationPreview; const Paths: TIlluminationPaths);
 var
   StatusBar: TPanel;
-  HintLabel: TLabel;
 begin
   FOwnerWindow := OwnerWindow;
   inherited CreateNew(nil);
@@ -578,15 +661,14 @@ begin
   FStatus.StyleElements := [];
   FStatus.Font.Color := TextColor;
 
-  HintLabel := TLabel.Create(Self);
-  HintLabel.Parent := StatusBar;
-  HintLabel.AlignWithMargins := True;
-  HintLabel.Margins.SetBounds(12,0,0,0);
-  HintLabel.Align := alClient;
-  HintLabel.Layout := tlCenter;
-  HintLabel.StyleElements := [];
-  HintLabel.Font.Color := SecondaryTextColor;
-  HintLabel.Caption := '右クリックでメニュー　／　ホイールで拡大縮小　／　中央ドラッグで移動　／　閉じると適用';
+  FHint := TLabel.Create(Self);
+  FHint.Parent := StatusBar;
+  FHint.AlignWithMargins := True;
+  FHint.Margins.SetBounds(12,0,0,0);
+  FHint.Align := alClient;
+  FHint.Layout := tlCenter;
+  FHint.StyleElements := [];
+  FHint.Font.Color := SecondaryTextColor;
 
   FCanvas := TPathCanvas.Create(Self);
   FCanvas.Parent := Self;
@@ -641,9 +723,8 @@ end;
 
 procedure TPathEditor.BuildMenu;
 var
-  Root, Presets, Group: TMenuItem;
-  Names: TArray<string>;
-  I: Integer;
+  Root: TMenuItem;
+  Tool: TPathTool;
 begin
   FMenu := TPopupMenu.Create(Self);
   FMenu.OwnerDraw := True;
@@ -652,27 +733,18 @@ begin
   FMenuBrush := CreateSolidBrush(ColorToRGB(MenuColor));
   Root := FMenu.Items;
 
-  FFreeMode := AddMenuItem(Root, '自由線描画', ModeChanged);
-  FPointMode := AddMenuItem(Root, '点指定描画', ModeChanged);
+  for Tool := Low(TPathTool) to High(TPathTool) do
+  begin
+    FTools[Tool] := AddMenuItem(Root, ToolNames[Tool], ModeChanged);
+    FTools[Tool].Tag := Ord(Tool);
+  end;
   AddMenuItem(Root, '-');
   FFinish := AddMenuItem(Root, '軌跡を追加', ClickFinish);
   FFinish.ShortCut := Vcl.Menus.ShortCut(VK_RETURN, []);
   FClosePath := AddMenuItem(Root, '閉じた軌跡にする', ClickClosePath);
-  Presets := AddMenuItem(Root, 'プリセットを追加');
-  Group := Presets;
-  LoadPresetNames(Names);
-  for I := 0 to High(Names) do
-  begin
-    // プリセットの並び順は埋め込みカタログに合わせる。
-    case I of
-      0: Group := AddMenuItem(Presets, 'クリスマス');
-      12: Group := AddMenuItem(Presets, '汎用装飾');
-      20: Group := AddMenuItem(Presets, '建物・施設装飾');
-      32: Group := AddMenuItem(Presets, '季節・イベント');
-    end;
-    AddMenuItem(Group, Names[I], ClickPreset).Tag := I;
-  end;
   AddMenuItem(Root, '-');
+  FDelete := AddMenuItem(Root, '選択した軌跡を削除', ClickDelete);
+  FDelete.ShortCut := Vcl.Menus.ShortCut(VK_DELETE, []);
   FUndo := AddMenuItem(Root, '元に戻す', ClickUndo);
   FUndo.ShortCut := Vcl.Menus.ShortCut(Ord('Z'), [ssCtrl]);
   FClear := AddMenuItem(Root, '全消去', ClickClear);
@@ -683,12 +755,13 @@ procedure TPathEditor.MenuOpening(Sender: TObject);
 var
   Info: TMenuInfo;
   PointCount: Integer;
+  Tool: TPathTool;
 begin
   PointCount := FCanvas.FPending.Count;
-  FFreeMode.Checked := not FCanvas.FPointMode;
-  FPointMode.Checked := FCanvas.FPointMode;
-  FFinish.Enabled := FCanvas.FPointMode and (PointCount >= 2);
-  FClosePath.Enabled := FCanvas.FPointMode and (PointCount >= 3);
+  for Tool := Low(TPathTool) to High(TPathTool) do
+    FTools[Tool].Checked := FCanvas.FTool = Tool;
+  FFinish.Enabled := (FCanvas.FTool = ptPoints) and (PointCount >= 2);
+  FClosePath.Enabled := (FCanvas.FTool = ptPoints) and (PointCount >= 3);
   FUndo.Enabled := (FCanvas.FUndo.Count > 0) or (PointCount > 0);
   FClear.Enabled := (Length(FCanvas.Paths) > 0) or (PointCount > 0);
   Info := Default(TMenuInfo);
@@ -775,17 +848,20 @@ end;
 
 procedure TPathEditor.ModeChanged(Sender: TObject);
 begin
-  FCanvas.SetPointMode(Sender = FPointMode);
+  FCanvas.SetTool(TPathTool(TMenuItem(Sender).Tag));
 end;
 
 procedure TPathEditor.StateChanged(Sender: TObject);
 var
-  Mode, Status: string;
+  Status: string;
 begin
-  if FCanvas.FPointMode then Mode := '点指定'
-  else Mode := '自由線';
+  FDelete.Enabled := FCanvas.FSelectedPath >= 0;
+  if FCanvas.FTool = ptSelect then
+    FHint.Caption := '線をクリックして選択　／　Delete で削除　／　右クリックでツール切替'
+  else
+    FHint.Caption := '右クリックでツール切替　／　ホイールで拡大縮小　／　中央ドラッグで移動　／　閉じると適用';
   Status := Format('%s　軌跡 %d 本　%d%%',
-    [Mode, Length(FCanvas.Paths), Round(FCanvas.FZoom*100)]);
+    [ToolNames[FCanvas.FTool], Length(FCanvas.Paths), Round(FCanvas.FZoom*100)]);
   if FCanvas.FBitmap.Empty then Status := Status + '　背景なし';
   FStatus.Caption := Status;
 end;
@@ -810,9 +886,9 @@ begin
   FCanvas.Clear;
 end;
 
-procedure TPathEditor.ClickPreset(Sender: TObject);
+procedure TPathEditor.ClickDelete(Sender: TObject);
 begin
-  FCanvas.AddPreset(TMenuItem(Sender).Tag);
+  FCanvas.DeleteSelected;
 end;
 
 procedure TPathEditor.ClickFit(Sender: TObject);
@@ -827,9 +903,13 @@ begin
     FCanvas.Undo;
     Key := 0;
   end else if (Key = VK_RETURN) and (ActiveControl = FCanvas) and
-    FCanvas.FPointMode and (FCanvas.FPending.Count >= 2) then
+    (FCanvas.FTool = ptPoints) and (FCanvas.FPending.Count >= 2) then
   begin
     FCanvas.CommitDraft(False);
+    Key := 0;
+  end else if (Key = VK_DELETE) and (FCanvas.FTool = ptSelect) then
+  begin
+    FCanvas.DeleteSelected;
     Key := 0;
   end;
 end;

@@ -8,16 +8,22 @@ interface
 
 uses AviUtl2FilterTypes, Illumination_Layout;
 
-const PathItemName = '軌跡データ';
+const
+  PathItemName = '軌跡データ';
+  PathPresetItemName = '軌跡プリセット';
+  CustomPathOption = 0;
+  CustomPathOptionName = '手描き（未編集時は星）';
 
 procedure RegisterParameters(EditPaths: TFilterItemButtonCallback2);
 // 項目はホストがコールバック中に更新する。読み取った値だけを描画側へ渡す。
 function ReadSettings: TIlluminationSettings;
 function ReadPathData: string;
+// カタログ内のインデックスを返す。手描きのときは -1。
+function ReadPathPresetIndex: Integer;
 
 implementation
 
-uses System.Math, PluginFilterTable;
+uses System.Math, PluginFilterTable, Illumination_Presets;
 
 var
   BasicGroup, LampGroup, ColorGroup, LightingGroup, WireGroup, WindGroup: TFILTER_ITEM_GROUP;
@@ -27,7 +33,10 @@ var
   Brightness, Spacing, SizeItem, Intensity, Spread, Speed, OnTime, OffTime, Offset,
     WireWidth, WindSpeed, WindDirection, WindAmount: TFILTER_ITEM_TRACK;
   ShowOff: TFILTER_ITEM_CHECK;
-  LampKind, ColorMode, LightingMode, WireKind: TFILTER_ITEM_SELECT;
+  PathPreset, LampKind, ColorMode, LightingMode, WireKind: TFILTER_ITEM_SELECT;
+  // ホストは選択肢と名前を参照するため、どちらも DLL の寿命中は保持する。
+  PresetNames: TArray<string>;
+  PresetOptions: array of TFILTER_ITEM_SELECT_ITEM;
   Colors: array[0..2] of TFILTER_ITEM_COLOR;
   WireColor: TFILTER_ITEM_COLOR;
   LampOptions: array[0..2] of TFILTER_ITEM_SELECT_ITEM;
@@ -48,7 +57,20 @@ begin
 end;
 
 procedure RegisterParameters(EditPaths: TFilterItemButtonCallback2);
+var I: Integer;
 begin
+  LoadPresetNames(PresetNames);
+  SetLength(PresetOptions, Length(PresetNames) + 2);
+  PresetOptions[CustomPathOption].Name := CustomPathOptionName;
+  PresetOptions[CustomPathOption].Value := CustomPathOption;
+  // カタログの並び順を保存値に使う。新しいプリセットは末尾に追加する。
+  for I := 0 to High(PresetNames) do
+  begin
+    PresetOptions[I+1].Name := PWideChar(PresetNames[I]);
+    PresetOptions[I+1].Value := I+1;
+  end;
+  PresetOptions[High(PresetOptions)] := Default(TFILTER_ITEM_SELECT_ITEM);
+
   SetOptions(LampOptions, ['電球','LED']);
   SetOptions(ColorOptions, ['単色','交互2色','交互3色','ランダム色','順送り色変化']);
   SetOptions(LightOptions, ['常時点灯','一斉点滅','ランダム点滅','交互点滅',
@@ -56,6 +78,7 @@ begin
   SetOptions(WireOptions, ['なし','単線','二重線','ねじり線']);
 
   AddGroup(BasicGroup, '基本設定', 1);
+  AddSelect(PathPreset, PathPresetItemName, CustomPathOption, @PresetOptions[0]);
   AddButton(EditButton, '軌跡の設定', EditPaths);
   AddTrack(Brightness, '背景の明るさ', 80, 0, 100, 1);
 
@@ -137,6 +160,14 @@ end;
 function ReadPathData: string;
 begin
   Result := string(PathData.Value);
+end;
+
+function ReadPathPresetIndex: Integer;
+begin
+  Result := -1;
+  if (PathPreset.Value > CustomPathOption) and
+    (PathPreset.Value <= Length(PresetNames)) then
+    Result := PathPreset.Value-1;
 end;
 
 end.
