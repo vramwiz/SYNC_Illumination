@@ -26,8 +26,10 @@ type
     // 最大辺1600pxのGPUテクスチャを返す。結果の有効化はGPUへ処理を送信した後に行う。
     procedure Prepare(const Device: ID3D11Device; Width, Height: Integer;
       SourceFormat: DXGI_FORMAT);
+    // GPU へ背景保存を送信できた時に呼ぶ。キャプチャが失敗した時は Invalidate で破棄する。
     procedure MarkValid;
     procedure Invalidate;
+    // 設定を開く時だけ描画側と排他して読み戻し、呼出側が所有する配列を返す。
     function Read(out Preview: TIlluminationPreview): Boolean;
     property View: ID3D11RenderTargetView read FView;
     property Width: Integer read FWidth;

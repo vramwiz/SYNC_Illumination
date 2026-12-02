@@ -1,6 +1,6 @@
 # SYNC_Illumination 作業ノート
 
-WeatherFX から共通のビルド・検査・開発手順を継承。setup は WeatherFX の内容をそのままコピーした。
+WeatherFX から共通のビルド・開発手順と配布処理のひな形を継承。背景取得と専用 UI の再利用先はローカルの `D:\DelphiProg\MyApp\SYNC_Base\note.md` を参照する。
 
 ## ビルド
 
@@ -59,7 +59,7 @@ cmd /c 'call "C:\Program Files (x86)\Embarcadero\Studio\37.0\bin\rsvars.bat" && 
 - 右クリックメニューで自由線と点指定を切り替える。自由線はドラッグして描く。点指定は順にクリックし、メニューの「軌跡を追加」または Enter で確定する。最初の点を押すかメニューの「閉じた軌跡にする」を選ぶと閉じた軌跡になる。プリセットはカテゴリから選んで既存の軌跡の末尾に追加する。
 - ホイールはカーソル位置を中心に拡大・縮小し、中央ボタンのドラッグで表示範囲を移動する。メニューの「全体を表示」で表示を戻す。「元に戻す」または Ctrl+Z で、点の入力、軌跡の追加、全消去を取り消す。
 - 初期の背景の明るさは 80%、電球の間隔は 22 px、大きさは 9 px、点灯は常時点灯、配線は「なし」、風速は 0。点灯速度 1.00 秒を基準に、点灯時間と消灯時間の合計で決まる周期を伸縮する。時間オフセットは正値で位相を進め、負値で戻す。
-- Setup のスクリプト、カタログ、ZIP を含む 5 ファイルは WeatherFX から同一の内容をコピーした。
+- Setup は SYNC_Illumination の配布用。既存の Release AUF2 を梱包し、カタログの XXH3-128 を更新する。正式初版は v1.0.0。
 
 ## 実装
 
@@ -74,4 +74,4 @@ cmd /c 'call "C:\Program Files (x86)\Embarcadero\Studio\37.0\bin\rsvars.bat" && 
 - Delphi 37.0 の Win64 Debug・Release を再ビルドし、各構成で警告 0・エラー 0。WeatherFX と比較して、プロジェクト名と出力先の変更を除いたビルドプロパティ群は一致した。
 - 検査用ホストは本番 AUF2 を読み込み、D3D11 WARP で初期の星、画素の透明度、画像寸法、配線、点灯パターン、位相、風、複製を確認した。初期の星の描画画像は Debug・Release で一致した。
 - 同ホストから専用フォームを開き、ダークモードの操作領域と右クリックメニュー、プリセット、Undo、両描画方式、ズーム、中央ドラッグを確認した。閉じる操作で初回の空状態、既存の軌跡、入力中の点指定が保存されることと、背景の sRGB の色が保たれることを確認した。AviUtl2 本体での操作および再生速度の計測は未実施。
-- 配置先は `C:\ProgramData\aviutl2\Plugin\SYNC_Illumination\SYNC_Illumination.auf2`。Release のサイズは 4,217,856 バイト。SHA-256 は `934CE28DD69D74D104DD39047A90171A453282F6A4DD2D030BFFCA4D0155675A`。
+- v1.0.0 の配布 AUF2 は `Win64\Packaging\Release\SYNC_Illumination.auf2` で作成した。サイズは 4,217,856 バイト。SHA-256 は `E390C942EA8854E1E8B300B0AAA59637A1594FBACA48154CAD442F7D9274CBC8`。

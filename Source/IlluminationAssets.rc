@@ -1,2 +1,4 @@
+// Copyright (c) 2026 VRAMWIZ
+// SPDX-License-Identifier: GPL-3.0-only
 101 RCDATA "Source\\Illumination.hlsl"
 102 RCDATA "Source\\IlluminationPresets.json"

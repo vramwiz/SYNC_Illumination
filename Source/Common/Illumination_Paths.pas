@@ -20,10 +20,14 @@ type
   end;
   TIlluminationPaths = TArray<TIlluminationPath>;
 
+// 保存形式を検証し、全項目が有効な場合に呼出元所有の軌跡を返す。
 function TryReadPaths(const Json: string; out Paths: TIlluminationPaths): Boolean;
+// 点列、順序、閉鎖状態をロケールに依存しない JSON として返す。
 function WritePaths(const Paths: TIlluminationPaths): string;
+// 正規化座標の入力を実画像のピクセル間隔で平滑化・簡略化する。
 function FreehandPath(const Points: TArray<TPointF>; Width, Height: Integer;
   Closed: Boolean): TIlluminationPath;
+// 指定点を通る曲線を生成し、急に向きが変わる点を角として残す。
 function PointPath(const Points: TArray<TPointF>; Width, Height: Integer;
   Closed: Boolean): TIlluminationPath;
 

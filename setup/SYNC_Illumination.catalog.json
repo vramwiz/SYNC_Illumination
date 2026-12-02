@@ -1,12 +1,12 @@
 [
     {
-        "id":  "VRAMWIZ.SYNC_WeatherFX",
-        "name":  "天気演出",
+        "id":  "VRAMWIZ.SYNC_Illumination",
+        "name":  "イルミネーション",
         "type":  "フィルタプラグイン",
-        "summary":  "空・雲・雨・雪などを組み合わせ、時刻や風で変わる天気を描画",
-        "description":  "https://raw.githubusercontent.com/vramwiz/SYNC_WeatherFX/refs/heads/main/README.md",
+        "summary":  "画像に描いた軌跡に沿って電飾を配置し、点灯演出を加える",
+        "description":  "https://raw.githubusercontent.com/vramwiz/SYNC_Illumination/refs/heads/main/README.md",
         "author":  "VRAMの魔術師",
-        "repoURL":  "https://github.com/vramwiz/SYNC_WeatherFX/",
+        "repoURL":  "https://github.com/vramwiz/SYNC_Illumination/",
         "licenses":  [
                          {
                              "type":  "GPL-3.0",
@@ -21,9 +21,8 @@
                          }
                      ],
         "tags":  [
-          "天気",
-          "空"
-        ],
+                     "エフェクト"
+                 ],
         "dependencies":  [
 
                          ],
@@ -35,8 +34,8 @@
                                          "direct":  null,
                                          "github":  {
                                                         "owner":  "vramwiz",
-                                                        "repo":  "SYNC_WeatherFX",
-                                                        "pattern":  "^SYNC_WeatherFX\\.zip$"
+                                                        "repo":  "SYNC_Illumination",
+                                                        "pattern":  "^SYNC_Illumination\\.zip$"
                                                     }
                                      },
                           "install":  [
@@ -48,25 +47,25 @@
                                           },
                                           {
                                               "action":  "copy",
-                                              "from":  "{tmp}/SYNC_WeatherFX",
-                                              "to":  "{pluginsDir}/SYNC_WeatherFX"
+                                              "from":  "{tmp}/SYNC_Illumination",
+                                              "to":  "{pluginsDir}/SYNC_Illumination"
                                           }
                                       ],
                           "uninstall":  [
                                             {
                                                 "action":  "delete",
-                                                "path":  "{pluginsDir}/SYNC_WeatherFX"
+                                                "path":  "{pluginsDir}/SYNC_Illumination"
                                             }
                                         ]
                       },
         "version":  [
                         {
                             "version":  "v1.0.0",
-                            "release_date":  "2026-11-18",
+                            "release_date":  "2026-12-02",
                             "file":  [
                                          {
-                                             "path":  "{pluginsDir}/SYNC_WeatherFX/SYNC_WeatherFX.auf2",
-                                             "XXH3_128":  "6f33ddf8313e55db886197cf7ae667d2"
+                                             "path":  "{pluginsDir}/SYNC_Illumination/SYNC_Illumination.auf2",
+                                             "XXH3_128":  "8c4578745cb33c3696bff3ed5a2eba50"
                                          }
                                      ]
                         }

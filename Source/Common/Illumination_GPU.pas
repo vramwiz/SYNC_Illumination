@@ -48,8 +48,9 @@ type
   public
     constructor Create;
     destructor Destroy; override;
+    // 保存済みの軌跡が更新された時に次回の頂点再生成を予約する。
     procedure InvalidateLayout;
-    // ホスト所有画像への参照は描画コールバック内で解放する。
+    // 共有セッションのロック中に呼ぶ。ホスト所有画像は描画コールバック中だけ借用する。
     procedure Render(Video: PFILTER_PROC_VIDEO; const Paths: TIlluminationPaths;
       UseDefaultStar: Boolean; const Settings: TIlluminationSettings;
       CaptureBackground: Boolean);
@@ -619,6 +620,7 @@ begin
     if CopyInput then FDeferred.CopySubresourceRegion(FWork, 0, 0, 0, 0, Image, 0, @Region);
     if CaptureBackground then
     begin
+      // 描画に使うコマンド列の先頭で入力を保存し、自分の効果を背景へ混ぜない。
       SetViewport(FCapture.Width, FCapture.Height);
       FDeferred.PSSetShaderResources(0, 1, Source);
       FDeferred.PSSetSamplers(0, 1, FSampler);

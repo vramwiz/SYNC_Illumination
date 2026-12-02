@@ -38,7 +38,7 @@ type
     Wires: TArray<TWireVertex>;
   end;
 
-// レンダラーが所有する固定頂点データを返す。
+// 正規化された軌跡、論理画像寸法、間隔（px）から、レンダラー所有の固定頂点を返す。
 function BuildLayout(const Paths: TIlluminationPaths;
   Width, Height: Integer; Spacing: Single): TIlluminationLayout;
 

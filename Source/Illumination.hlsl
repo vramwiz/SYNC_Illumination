@@ -1,3 +1,5 @@
+// Copyright (c) 2026 VRAMWIZ
+// SPDX-License-Identifier: GPL-3.0-only
 // Batched illumination. The AviUtl2 texture and all blend outputs use premultiplied alpha.
 cbuffer Settings : register(b0) {
     float4 canvas;      // width, height, background brightness, lamp diameter

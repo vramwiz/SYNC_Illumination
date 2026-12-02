@@ -8,6 +8,7 @@ interface
 
 uses Winapi.Windows, Illumination_Paths, Illumination_Capture;
 
+// Preview から表示を作り、閉じる時に確定した軌跡を返す。ホストへの保存は呼出側が行う。
 procedure EditIlluminationPaths(OwnerWindow: HWND; const Preview: TIlluminationPreview;
   var Paths: TIlluminationPaths);
 
@@ -34,6 +35,7 @@ const
 
 type
   TUndoState = record
+    // 確定軌跡は編集時に配列を取り替えるため、履歴との共有中は要素を書き換えない。
     Paths: TIlluminationPaths;
     Pending: TArray<TPointF>;
   end;
@@ -72,10 +74,13 @@ type
   public
     constructor Create(AOwner: TComponent); override;
     destructor Destroy; override;
+    // 入力プレビューを自前の DIB に写し、正規化座標を論理寸法に対応付ける。
     procedure Load(const Preview: TIlluminationPreview; const Paths: TIlluminationPaths);
+    // 表示位置と倍率を戻す。軌跡の座標は表示変換から独立する。
     procedure ResetView;
     procedure SetPointMode(Value: Boolean);
     function AddPaths(const Paths: TIlluminationPaths): Boolean;
+    // 入力中の点を補間して独立した軌跡に変換し、確定できた時だけ下書きを消す。
     function CommitDraft(Closed: Boolean): Boolean;
     procedure AddPreset(Index: Integer);
     procedure Undo;

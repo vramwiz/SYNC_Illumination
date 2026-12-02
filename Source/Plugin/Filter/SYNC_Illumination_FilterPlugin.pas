@@ -10,6 +10,7 @@ uses AviUtl2FilterTypes;
 
 const
   ILLUMINATION_REQUIRED_VERSION = 2011600;
+  ILLUMINATION_VERSION = 'v1.0.0';
 
 // DLL 所有の登録情報を返す。ホストは解放しない。
 function GetIlluminationFilterTable: PFILTER_PLUGIN_TABLE;
@@ -30,7 +31,9 @@ type
   public
     constructor Create;
     destructor Destroy; override;
+    // コールバック中に限り Video とホスト側の現在値を参照する。
     procedure Render(Video: PFILTER_PROC_VIDEO);
+    // UI 所有のコピーを作り、描画コールバックとは独立して使える状態で返す。
     procedure Preview(out Image: TIlluminationPreview);
   end;
 
@@ -199,7 +202,7 @@ begin
   if not TableInitialized then
   begin
     SetupPluginTable(FILTER_FLAG_VIDEO or FILTER_FLAG_FILTER or FILTER_FLAG_USERDATA,
-      'イルミネーション', 'SYNC', 'イルミネーション / SYNC_Illumination',
+      'イルミネーション', 'SYNC', 'イルミネーション / SYNC_Illumination ' + ILLUMINATION_VERSION,
       ProcVideo, nil);
     RegisterParameters(EditPathButton);
     GetPluginTable^.Func_Create := CreateEffect;
