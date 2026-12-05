@@ -16,18 +16,21 @@ implementation
 
 uses System.Classes, System.Types, System.Math, System.SysUtils,
   System.Generics.Collections, Vcl.Controls, Vcl.StdCtrls, Vcl.ExtCtrls,
-  Vcl.Forms, Vcl.Graphics, Vcl.Dialogs, Vcl.Menus, System.UITypes,
+  Vcl.Forms, Vcl.Graphics, Vcl.Dialogs, Vcl.Menus, Vcl.Buttons, System.UITypes,
   Winapi.Dwmapi;
 
 const
   MaxUndo = 40;
   MaxPickedPoints = 1024;
   MaxFreehandPoints = 4096;
+  SelectionDragThreshold = 4;
   WorkspaceColor = TColor($1F1A16);
   StatusColor = TColor($26211D);
   MenuColor = TColor($302B26);
   MenuSelection = TColor($544237);
   MenuSeparator = TColor($49423C);
+  ActiveToolColor = TColor($A86019);
+  ActiveToolBorder = TColor($FFC078);
   TextColor = TColor($F1EBE4);
   SecondaryTextColor = TColor($BEB3A9);
   DisabledTextColor = TColor($8A837B);
@@ -37,9 +40,18 @@ const
 
 type
   TPathTool = (ptFreehand, ptPoints, ptSelect);
+  TPathCommand = (pcFinish, pcClose, pcDelete, pcUndo, pcClear, pcFit);
+  TPathIndex = 0..MaxPathCount-1;
+  TPathSelection = set of TPathIndex;
 
 const
   ToolNames: array[TPathTool] of string = ('自由線描画', '点指定描画', '選択');
+  ToolKeys: array[TPathTool] of Word = (Ord('F'), Ord('P'), Ord('S'));
+  CommandNames: array[TPathCommand] of string = ('軌跡を追加', '閉じた軌跡にする',
+    '選択した軌跡を削除', '元に戻す', '全消去', '全体を表示');
+  CommandCaptions: array[TPathCommand] of string = ('軌跡を追加', '軌跡を閉じる',
+    '選択を削除', '元に戻す', '全消去', '全体を表示');
+  CommandWidths: array[TPathCommand] of Integer = (80, 88, 80, 64, 56, 80);
 
 type
   TUndoState = record
@@ -57,8 +69,9 @@ type
     FBitmap: TBitmap;
     FImageWidth, FImageHeight: Integer;
     FTool: TPathTool;
-    FSelectedPath: Integer;
-    FFreeDrawing, FPanning: Boolean;
+    FSelection: TPathSelection;
+    FFreeDrawing, FPanning, FSelecting: Boolean;
+    FSelectOrigin, FSelectCurrent: TPoint;
     FLastMouse: TPoint;
     FPan: TPointF;
     FZoom: Single;
@@ -68,6 +81,10 @@ type
     function ScreenPoint(const P: TPointF; const View: TRectF): TPoint;
     function CanCloseAt(const Position: TPoint): Boolean;
     function FindPathAt(const Position: TPointF): Integer;
+    function SelectionRect: TRect;
+    function IsSelectionDrag: Boolean;
+    function SelectionCount: Integer;
+    procedure FinishSelection;
     procedure UpdateCursor;
     procedure AddSample(const Position: TPoint; MinDistance: Single);
     procedure Remember(KeepDraft: Boolean);
@@ -101,6 +118,16 @@ type
     property Paths: TIlluminationPaths read FPaths;
   end;
 
+  TPathToolbarButton = class(TSpeedButton)
+  private
+    FToolIcon, FActiveTool: Boolean;
+    procedure DrawToolIcon;
+  protected
+    procedure Paint; override;
+  public
+    procedure SetActiveTool(Value: Boolean);
+  end;
+
   TPathEditor = class(TForm)
   private
     FOwnerWindow: HWND;
@@ -108,23 +135,21 @@ type
     FMenu: TPopupMenu;
     FMenuBrush: HBRUSH;
     FTools: array[TPathTool] of TMenuItem;
-    FFinish, FClosePath, FDelete, FUndo, FClear: TMenuItem;
+    FCommands: array[TPathCommand] of TMenuItem;
+    FToolButtons: array[TPathTool] of TPathToolbarButton;
+    FCommandButtons: array[TPathCommand] of TPathToolbarButton;
     FHint, FStatus: TLabel;
     function AddMenuItem(Parent: TMenuItem; const Name: string;
       Click: TNotifyEvent = nil): TMenuItem;
     procedure BuildMenu;
+    procedure BuildToolbar;
     procedure MenuOpening(Sender: TObject);
     procedure MeasureMenuItem(Sender: TObject; ACanvas: TCanvas; var Width, Height: Integer);
     procedure DrawMenuItem(Sender: TObject; ACanvas: TCanvas; ARect: TRect;
       State: TOwnerDrawState);
     procedure ModeChanged(Sender: TObject);
     procedure StateChanged(Sender: TObject);
-    procedure ClickFinish(Sender: TObject);
-    procedure ClickClosePath(Sender: TObject);
-    procedure ClickUndo(Sender: TObject);
-    procedure ClickClear(Sender: TObject);
-    procedure ClickDelete(Sender: TObject);
-    procedure ClickFit(Sender: TObject);
+    procedure CommandClicked(Sender: TObject);
     procedure EditorKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
     procedure EditorCloseQuery(Sender: TObject; var CanClose: Boolean);
   protected
@@ -144,7 +169,6 @@ begin
   DoubleBuffered := True;
   TabStop := True;
   Cursor := crCross;
-  FSelectedPath := -1;
   FZoom := 1;
   FUndo := TList<TUndoState>.Create;
   FPending := TList<TPointF>.Create;
@@ -299,7 +323,7 @@ var
   Dest: TRect;
   Blend: BLENDFUNCTION;
   I: Integer;
-  Path, Draft: TIlluminationPath;
+  Draft: TIlluminationPath;
   Points: TArray<TPointF>;
 begin
   Canvas.Brush.Color := WorkspaceColor;
@@ -318,13 +342,11 @@ begin
       FBitmap.Canvas.Handle, 0, 0, FBitmap.Width, FBitmap.Height, Blend);
   end;
   for I := 0 to High(FPaths) do
-    if I <> FSelectedPath then
+    if not (I in FSelection) then
       DrawPath(FPaths[I].Points, View, FPaths[I].Closed, PathColor);
-  if FSelectedPath >= 0 then
-  begin
-    Path := FPaths[FSelectedPath];
-    DrawPath(Path.Points, View, Path.Closed, SelectedPathColor);
-  end;
+  for I := 0 to High(FPaths) do
+    if I in FSelection then
+      DrawPath(FPaths[I].Points, View, FPaths[I].Closed, SelectedPathColor);
   Points := FPending.ToArray;
   if FTool = ptPoints then
   begin
@@ -337,6 +359,20 @@ begin
   end
   else
     DrawPath(Points, View, False, TColor($6FCBFF));
+  if FSelecting and IsSelectionDrag then
+  begin
+    Dest := SelectionRect;
+    Canvas.Brush.Style := bsClear;
+    Canvas.Pen.Width := 1;
+    Canvas.Pen.Style := psSolid;
+    Canvas.Pen.Color := WorkspaceColor;
+    Canvas.Rectangle(Dest.Left-1, Dest.Top-1, Dest.Right+2, Dest.Bottom+2);
+    Canvas.Pen.Style := psDash;
+    Canvas.Pen.Color := HighlightColor;
+    Canvas.Rectangle(Dest.Left, Dest.Top, Dest.Right+1, Dest.Bottom+1);
+    Canvas.Pen.Style := psSolid;
+    Canvas.Brush.Style := bsSolid;
+  end;
 end;
 
 function TPathCanvas.DoMouseWheel(Shift: TShiftState; WheelDelta: Integer;
@@ -349,7 +385,7 @@ var
 begin
   At := ScreenToClient(MousePos);
   Result := PtInRect(ClientRect, At) and (FImageWidth > 0);
-  if not Result then Exit;
+  if not Result or FSelecting then Exit;
   View := ImageRect;
   Rel := PointF((At.X-View.Left)/View.Width, (At.Y-View.Top)/View.Height);
   NewZoom := EnsureRange(FZoom*Power(1.2, WheelDelta/WHEEL_DELTA), 0.15, 24.0);
@@ -369,10 +405,10 @@ end;
 
 procedure TPathCanvas.SetTool(Value: TPathTool);
 begin
-  if Value = FTool then Exit;
+  if (Value = FTool) or FFreeDrawing or FPanning or FSelecting then Exit;
   if (FPending.Count > 1) and not CommitDraft(False) then Exit;
   FPending.Clear;
-  FSelectedPath := -1;
+  FSelection := [];
   FTool := Value;
   UpdateCursor;
   RefreshEditor;
@@ -410,6 +446,86 @@ begin
   end;
 end;
 
+// 矩形を横切る線分も選択する。両端の座標が矩形の外でも交差し得る。
+function SegmentIntersectsRect(const A, B: TPointF; const Area: TRect): Boolean;
+var
+  First, Last: Single;
+
+  function ClipAxis(Origin, Delta, LowEdge, HighEdge: Single): Boolean;
+  var FromEdge, ToEdge: Single;
+  begin
+    if Delta = 0 then Exit((Origin >= LowEdge) and (Origin <= HighEdge));
+    FromEdge := (LowEdge-Origin) / Delta;
+    ToEdge := (HighEdge-Origin) / Delta;
+    First := Max(First, Min(FromEdge, ToEdge));
+    Last := Min(Last, Max(FromEdge, ToEdge));
+    Result := First <= Last;
+  end;
+
+begin
+  First := 0;
+  Last := 1;
+  Result := ClipAxis(A.X, B.X-A.X, Area.Left, Area.Right) and
+    ClipAxis(A.Y, B.Y-A.Y, Area.Top, Area.Bottom);
+end;
+
+function TPathCanvas.SelectionRect: TRect;
+begin
+  Result := Rect(Min(FSelectOrigin.X, FSelectCurrent.X), Min(FSelectOrigin.Y, FSelectCurrent.Y),
+    Max(FSelectOrigin.X, FSelectCurrent.X), Max(FSelectOrigin.Y, FSelectCurrent.Y));
+end;
+
+function TPathCanvas.IsSelectionDrag: Boolean;
+begin
+  Result := Max(Abs(FSelectOrigin.X-FSelectCurrent.X),
+    Abs(FSelectOrigin.Y-FSelectCurrent.Y)) >= ScaleValue(SelectionDragThreshold);
+end;
+
+function TPathCanvas.SelectionCount: Integer;
+var I: Integer;
+begin
+  Result := 0;
+  for I := 0 to High(FPaths) do
+    if I in FSelection then Inc(Result);
+end;
+
+procedure TPathCanvas.FinishSelection;
+var
+  Area: TRect;
+  View: TRectF;
+  Path: TIlluminationPath;
+  A, B: TPointF;
+  I, J, PointCount: Integer;
+begin
+  FSelection := [];
+  if not IsSelectionDrag then
+  begin
+    I := FindPathAt(FSelectCurrent);
+    if I >= 0 then Include(FSelection, I);
+    Exit;
+  end;
+
+  Area := SelectionRect;
+  View := ImageRect;
+  for I := 0 to High(FPaths) do
+  begin
+    Path := FPaths[I];
+    PointCount := Length(Path.Points);
+    if PointCount < 2 then Continue;
+    A := ScreenPoint(Path.Points[0], View);
+    for J := 1 to PointCount-1+Ord(Path.Closed) do
+    begin
+      B := ScreenPoint(Path.Points[J mod PointCount], View);
+      if SegmentIntersectsRect(A, B, Area) then
+      begin
+        Include(FSelection, I);
+        Break;
+      end;
+      A := B;
+    end;
+  end;
+end;
+
 function TPathCanvas.CanCloseAt(const Position: TPoint): Boolean;
 var
   Start: TPoint;
@@ -440,7 +556,7 @@ begin
   inherited;
   if Button = mbMiddle then
   begin
-    if FFreeDrawing then Exit;
+    if FFreeDrawing or FSelecting then Exit;
     SetFocus;
     FPanning := True;
     FLastMouse := Point(X,Y);
@@ -448,11 +564,14 @@ begin
     MouseCapture := True;
     Exit;
   end;
-  if (Button <> mbLeft) or FPanning then Exit;
+  if (Button <> mbLeft) or FPanning or FSelecting then Exit;
   SetFocus;
   if FTool = ptSelect then
   begin
-    FSelectedPath := FindPathAt(PointF(X,Y));
+    FSelectOrigin := Point(X,Y);
+    FSelectCurrent := FSelectOrigin;
+    FSelecting := True;
+    MouseCapture := True;
     RefreshEditor;
     Exit;
   end;
@@ -476,6 +595,21 @@ end;
 procedure TPathCanvas.MouseMove(Shift: TShiftState; X,Y: Integer);
 begin
   inherited;
+  if FSelecting then
+  begin
+    if ssLeft in Shift then
+    begin
+      FSelectCurrent := Point(X,Y);
+      Invalidate;
+    end
+    else
+    begin
+      FSelecting := False;
+      MouseCapture := False;
+      RefreshEditor;
+    end;
+    Exit;
+  end;
   if FPanning then
   begin
     if not (ssMiddle in Shift) then
@@ -506,6 +640,15 @@ begin
     MouseCapture := False;
     UpdateCursor;
   end;
+  if FSelecting and (Button = mbLeft) then
+  begin
+    FSelecting := False;
+    MouseCapture := False;
+    FSelectCurrent := Point(X,Y);
+    FinishSelection;
+    RefreshEditor;
+    Exit;
+  end;
   if FFreeDrawing and (Button = mbLeft) then
   begin
     FFreeDrawing := False;
@@ -519,6 +662,7 @@ end;
 
 procedure TPathCanvas.DoExit;
 begin
+  FSelecting := False;
   if FFreeDrawing then
   begin
     FFreeDrawing := False;
@@ -581,13 +725,24 @@ begin
 end;
 
 procedure TPathCanvas.DeleteSelected;
+var
+  Remaining: TIlluminationPaths;
+  I, Count: Integer;
 begin
-  if FSelectedPath < 0 then Exit;
-  Remember(False);
+  if (FSelection = []) or FSelecting then Exit;
+  SetLength(Remaining, Length(FPaths));
+  Count := 0;
   // 履歴側が保持する配列を変更せず、残る軌跡の順序を保つ。
-  FPaths := Copy(FPaths, 0, FSelectedPath) +
-    Copy(FPaths, FSelectedPath+1, Length(FPaths)-FSelectedPath-1);
-  FSelectedPath := -1;
+  for I := 0 to High(FPaths) do
+    if not (I in FSelection) then
+    begin
+      Remaining[Count] := FPaths[I];
+      Inc(Count);
+    end;
+  SetLength(Remaining, Count);
+  Remember(False);
+  FPaths := Remaining;
+  FSelection := [];
   RefreshEditor;
 end;
 
@@ -600,7 +755,7 @@ begin
     State := FUndo.Last;
     FUndo.Delete(FUndo.Count-1);
     FPaths := State.Paths;
-    FSelectedPath := -1;
+    FSelection := [];
     if Length(State.Pending) > 0 then
     begin
       FPending.AddRange(State.Pending);
@@ -616,9 +771,98 @@ begin
   if (Length(FPaths) = 0) and (FPending.Count = 0) then Exit;
   Remember(True);
   FPaths := nil;
-  FSelectedPath := -1;
+  FSelection := [];
   FPending.Clear;
   RefreshEditor;
+end;
+
+procedure TPathToolbarButton.SetActiveTool(Value: Boolean);
+begin
+  if FActiveTool = Value then Exit;
+  FActiveTool := Value;
+  Invalidate;
+end;
+
+procedure TPathToolbarButton.DrawToolIcon;
+var
+  H, I: Integer;
+  Center, Anchor: TPoint;
+  Anchors: array[0..3] of TPoint;
+
+  function At(X, Y: Integer): TPoint;
+  begin
+    Result := Point(Center.X + ScaleValue(X), Center.Y + ScaleValue(Y));
+  end;
+
+begin
+  Center := Point(ClientWidth div 2, ClientHeight div 2);
+  Canvas.Pen.Color := TextColor;
+  Canvas.Pen.Width := ScaleValue(1);
+  Canvas.Pen.Style := psSolid;
+  Canvas.Brush.Style := bsClear;
+  // MapRaku の波線・節点付き折れ線・ポインターを参考に、サイズに合わせて描く。
+  case TPathTool(Tag) of
+    ptFreehand:
+      Canvas.PolyBezier([At(-11, 4), At(-7, -8), At(-3, -8), At(0, 0),
+        At(3, 8), At(7, 8), At(11, -4)]);
+    ptPoints:
+      begin
+        Anchors[0] := At(-10, 6);
+        Anchors[1] := At(-4, -6);
+        Anchors[2] := At(4, 5);
+        Anchors[3] := At(10, -4);
+        Canvas.Polyline(Anchors);
+        Canvas.Brush.Style := bsSolid;
+        Canvas.Brush.Color := TextColor;
+        H := ScaleValue(2);
+        for I := Low(Anchors) to High(Anchors) do
+        begin
+          Anchor := Anchors[I];
+          Canvas.FillRect(Rect(Anchor.X-H, Anchor.Y-H, Anchor.X+H, Anchor.Y+H));
+        end;
+      end;
+    ptSelect:
+      Canvas.Polyline([At(-6, -9), At(8, 2), At(1, 3), At(5, 9),
+        At(2, 11), At(-2, 5), At(-6, 8), At(-6, -9)]);
+  end;
+end;
+
+procedure TPathToolbarButton.Paint;
+var Bounds: TRect;
+begin
+  Bounds := ClientRect;
+  Canvas.Brush.Style := bsSolid;
+  Canvas.Brush.Color := StatusColor;
+  Canvas.FillRect(Bounds);
+
+  Canvas.Pen.Style := psSolid;
+  Canvas.Pen.Width := ScaleValue(1);
+  Canvas.Pen.Color := MenuSeparator;
+  Canvas.Brush.Color := StatusColor;
+  if FActiveTool then
+  begin
+    Canvas.Pen.Color := ActiveToolBorder;
+    Canvas.Brush.Color := ActiveToolColor;
+  end
+  else if MouseInControl and Enabled then
+    Canvas.Brush.Color := MenuSelection
+  else if Enabled then
+    Canvas.Brush.Color := MenuColor;
+  Canvas.RoundRect(Bounds.Left, Bounds.Top, Bounds.Right, Bounds.Bottom,
+    ScaleValue(5), ScaleValue(5));
+
+  if FToolIcon then
+    DrawToolIcon
+  else
+  begin
+    Canvas.Font.Assign(Font);
+    if Enabled then Canvas.Font.Color := TextColor
+    else Canvas.Font.Color := DisabledTextColor;
+    Canvas.Brush.Style := bsClear;
+    InflateRect(Bounds, -ScaleValue(4), 0);
+    DrawText(Canvas.Handle, PChar(Caption), Length(Caption), Bounds,
+      DT_CENTER or DT_VCENTER or DT_SINGLELINE or DT_NOPREFIX or DT_END_ELLIPSIS);
+  end;
 end;
 
 constructor TPathEditor.CreateEditor(OwnerWindow: HWND;
@@ -673,8 +917,9 @@ begin
   FCanvas := TPathCanvas.Create(Self);
   FCanvas.Parent := Self;
   FCanvas.Load(Preview, Paths);
-  FCanvas.FOnChange := StateChanged;
   BuildMenu;
+  BuildToolbar;
+  FCanvas.FOnChange := StateChanged;
   PopupMenu := FMenu;
   FCanvas.PopupMenu := FMenu;
   ActiveControl := FCanvas;
@@ -725,6 +970,7 @@ procedure TPathEditor.BuildMenu;
 var
   Root: TMenuItem;
   Tool: TPathTool;
+  Command: TPathCommand;
 begin
   FMenu := TPopupMenu.Create(Self);
   FMenu.OwnerDraw := True;
@@ -737,33 +983,69 @@ begin
   begin
     FTools[Tool] := AddMenuItem(Root, ToolNames[Tool], ModeChanged);
     FTools[Tool].Tag := Ord(Tool);
+    FTools[Tool].ShortCut := Vcl.Menus.ShortCut(ToolKeys[Tool], []);
   end;
-  AddMenuItem(Root, '-');
-  FFinish := AddMenuItem(Root, '軌跡を追加', ClickFinish);
-  FFinish.ShortCut := Vcl.Menus.ShortCut(VK_RETURN, []);
-  FClosePath := AddMenuItem(Root, '閉じた軌跡にする', ClickClosePath);
-  AddMenuItem(Root, '-');
-  FDelete := AddMenuItem(Root, '選択した軌跡を削除', ClickDelete);
-  FDelete.ShortCut := Vcl.Menus.ShortCut(VK_DELETE, []);
-  FUndo := AddMenuItem(Root, '元に戻す', ClickUndo);
-  FUndo.ShortCut := Vcl.Menus.ShortCut(Ord('Z'), [ssCtrl]);
-  FClear := AddMenuItem(Root, '全消去', ClickClear);
-  AddMenuItem(Root, '全体を表示', ClickFit);
+  for Command := Low(TPathCommand) to High(TPathCommand) do
+  begin
+    if Command in [pcFinish, pcDelete] then AddMenuItem(Root, '-');
+    FCommands[Command] := AddMenuItem(Root, CommandNames[Command], CommandClicked);
+    FCommands[Command].Tag := Ord(Command);
+  end;
+  FCommands[pcFinish].ShortCut := Vcl.Menus.ShortCut(VK_RETURN, []);
+  FCommands[pcDelete].ShortCut := Vcl.Menus.ShortCut(VK_DELETE, []);
+  FCommands[pcUndo].ShortCut := Vcl.Menus.ShortCut(Ord('Z'), [ssCtrl]);
+end;
+
+procedure TPathEditor.BuildToolbar;
+var
+  Toolbar: TPanel;
+  X: Integer;
+  Tool: TPathTool;
+  Command: TPathCommand;
+
+  function AddButton(Item: TMenuItem; const ButtonText: string;
+    ButtonWidth: Integer; IsTool: Boolean): TPathToolbarButton;
+  begin
+    Result := TPathToolbarButton.Create(Self);
+    Result.Parent := Toolbar;
+    Result.SetBounds(X, 5, ButtonWidth, 30);
+    Result.Tag := Item.Tag;
+    Result.FToolIcon := IsTool;
+    Result.Flat := True;
+    Result.Caption := ButtonText;
+    Result.Hint := Item.Caption;
+    if Item.ShortCut <> 0 then
+      Result.Hint := Result.Hint + ' (' + ShortCutToText(Item.ShortCut) + ')';
+    Result.ShowHint := True;
+    Result.OnClick := Item.OnClick;
+    Inc(X, ButtonWidth+4);
+  end;
+
+begin
+  Toolbar := TPanel.Create(Self);
+  Toolbar.Parent := Self;
+  Toolbar.Align := alTop;
+  Toolbar.Height := 40;
+  Toolbar.BevelOuter := bvNone;
+  Toolbar.ParentBackground := False;
+  Toolbar.StyleElements := [];
+  Toolbar.Color := StatusColor;
+
+  X := 10;
+  for Tool := Low(TPathTool) to High(TPathTool) do
+    FToolButtons[Tool] := AddButton(FTools[Tool], ToolNames[Tool], 34, True);
+  Inc(X, 8);
+  for Command := Low(TPathCommand) to High(TPathCommand) do
+  begin
+    if Command in [pcDelete, pcFit] then Inc(X, 4);
+    FCommandButtons[Command] := AddButton(FCommands[Command],
+      CommandCaptions[Command], CommandWidths[Command], False);
+  end;
 end;
 
 procedure TPathEditor.MenuOpening(Sender: TObject);
-var
-  Info: TMenuInfo;
-  PointCount: Integer;
-  Tool: TPathTool;
+var Info: TMenuInfo;
 begin
-  PointCount := FCanvas.FPending.Count;
-  for Tool := Low(TPathTool) to High(TPathTool) do
-    FTools[Tool].Checked := FCanvas.FTool = Tool;
-  FFinish.Enabled := (FCanvas.FTool = ptPoints) and (PointCount >= 2);
-  FClosePath.Enabled := (FCanvas.FTool = ptPoints) and (PointCount >= 3);
-  FUndo.Enabled := (FCanvas.FUndo.Count > 0) or (PointCount > 0);
-  FClear.Enabled := (Length(FCanvas.Paths) > 0) or (PointCount > 0);
   Info := Default(TMenuInfo);
   Info.cbSize := SizeOf(Info);
   Info.fMask := MIM_BACKGROUND or MIM_APPLYTOSUBMENUS;
@@ -848,70 +1130,83 @@ end;
 
 procedure TPathEditor.ModeChanged(Sender: TObject);
 begin
-  FCanvas.SetTool(TPathTool(TMenuItem(Sender).Tag));
+  FCanvas.SetTool(TPathTool(TComponent(Sender).Tag));
 end;
 
 procedure TPathEditor.StateChanged(Sender: TObject);
 var
+  Tool: TPathTool;
+  Command: TPathCommand;
+  PointCount: Integer;
   Status: string;
 begin
-  FDelete.Enabled := FCanvas.FSelectedPath >= 0;
+  PointCount := FCanvas.FPending.Count;
+  for Tool := Low(TPathTool) to High(TPathTool) do
+  begin
+    FTools[Tool].Checked := FCanvas.FTool = Tool;
+    FToolButtons[Tool].SetActiveTool(FTools[Tool].Checked);
+  end;
+  FCommands[pcFinish].Enabled := (FCanvas.FTool = ptPoints) and (PointCount >= 2);
+  FCommands[pcClose].Enabled := (FCanvas.FTool = ptPoints) and (PointCount >= 3);
+  FCommands[pcDelete].Enabled := (FCanvas.FSelection <> []) and not FCanvas.FSelecting;
+  FCommands[pcUndo].Enabled := (FCanvas.FUndo.Count > 0) or (PointCount > 0);
+  FCommands[pcClear].Enabled := (Length(FCanvas.Paths) > 0) or (PointCount > 0);
+  for Command := Low(TPathCommand) to High(TPathCommand) do
+    FCommandButtons[Command].Enabled := FCommands[Command].Enabled;
+
   if FCanvas.FTool = ptSelect then
-    FHint.Caption := '線をクリックして選択　／　Delete で削除　／　右クリックでツール切替'
+  begin
+    FHint.Caption := 'クリックかドラッグで選択　／　Delete で削除';
+    Status := Format('選択 %d 本 / %d 本　%d%%',
+      [FCanvas.SelectionCount, Length(FCanvas.Paths), Round(FCanvas.FZoom*100)]);
+  end
   else
-    FHint.Caption := '右クリックでツール切替　／　ホイールで拡大縮小　／　中央ドラッグで移動　／　閉じると適用';
-  Status := Format('%s　軌跡 %d 本　%d%%',
-    [ToolNames[FCanvas.FTool], Length(FCanvas.Paths), Round(FCanvas.FZoom*100)]);
+  begin
+    FHint.Caption := 'ホイールで拡大縮小　／　中央ドラッグで移動　／　閉じると適用';
+    Status := Format('%s　軌跡 %d 本　%d%%',
+      [ToolNames[FCanvas.FTool], Length(FCanvas.Paths), Round(FCanvas.FZoom*100)]);
+  end;
   if FCanvas.FBitmap.Empty then Status := Status + '　背景なし';
   FStatus.Caption := Status;
 end;
 
-procedure TPathEditor.ClickFinish(Sender: TObject);
+procedure TPathEditor.CommandClicked(Sender: TObject);
+var Command: TPathCommand;
 begin
-  FCanvas.CommitDraft(False);
-end;
-
-procedure TPathEditor.ClickClosePath(Sender: TObject);
-begin
-  FCanvas.CommitDraft(True);
-end;
-
-procedure TPathEditor.ClickUndo(Sender: TObject);
-begin
-  FCanvas.Undo;
-end;
-
-procedure TPathEditor.ClickClear(Sender: TObject);
-begin
-  FCanvas.Clear;
-end;
-
-procedure TPathEditor.ClickDelete(Sender: TObject);
-begin
-  FCanvas.DeleteSelected;
-end;
-
-procedure TPathEditor.ClickFit(Sender: TObject);
-begin
-  FCanvas.ResetView;
+  Command := TPathCommand(TComponent(Sender).Tag);
+  if not FCommands[Command].Enabled then Exit;
+  case Command of
+    pcFinish: FCanvas.CommitDraft(False);
+    pcClose: FCanvas.CommitDraft(True);
+    pcDelete: FCanvas.DeleteSelected;
+    pcUndo: FCanvas.Undo;
+    pcClear: FCanvas.Clear;
+    pcFit: FCanvas.ResetView;
+  end;
 end;
 
 procedure TPathEditor.EditorKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
+var
+  Pressed: TShortCut;
+  Tool: TPathTool;
+  Command: TPathCommand;
 begin
-  if (Key = Ord('Z')) and (ssCtrl in Shift) then
-  begin
-    FCanvas.Undo;
-    Key := 0;
-  end else if (Key = VK_RETURN) and (ActiveControl = FCanvas) and
-    (FCanvas.FTool = ptPoints) and (FCanvas.FPending.Count >= 2) then
-  begin
-    FCanvas.CommitDraft(False);
-    Key := 0;
-  end else if (Key = VK_DELETE) and (FCanvas.FTool = ptSelect) then
-  begin
-    FCanvas.DeleteSelected;
-    Key := 0;
-  end;
+  if FCanvas.FFreeDrawing or FCanvas.FPanning or FCanvas.FSelecting then Exit;
+  Pressed := Vcl.Menus.ShortCut(Key, Shift * [ssShift, ssCtrl, ssAlt]);
+  for Tool := Low(TPathTool) to High(TPathTool) do
+    if Pressed = FTools[Tool].ShortCut then
+    begin
+      ModeChanged(FTools[Tool]);
+      Key := 0;
+      Exit;
+    end;
+  for Command := Low(TPathCommand) to High(TPathCommand) do
+    if (FCommands[Command].ShortCut <> 0) and (Pressed = FCommands[Command].ShortCut) then
+    begin
+      CommandClicked(FCommands[Command]);
+      Key := 0;
+      Exit;
+    end;
 end;
 
 procedure TPathEditor.EditorCloseQuery(Sender: TObject; var CanClose: Boolean);

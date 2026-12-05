@@ -8,6 +8,8 @@ interface
 
 uses System.Types, Illumination_Paths;
 
+const SequentialLightingMode = 4;
+
 type
   TLightColor = record
     R, G, B, Padding: Single;
@@ -15,7 +17,7 @@ type
 
   TIlluminationSettings = record
     Brightness, Spacing, Size, Intensity, Spread: Single;
-    Speed, OnTime, OffTime, Offset: Double;
+    Speed, OnTime, HoldTime, OffTime, Offset: Double;
     WireWidth, WindSpeed, WindAngle, WindAmount: Single;
     LampKind, ColorMode, LightingMode, WireKind: Integer;
     ShowOff: Boolean;

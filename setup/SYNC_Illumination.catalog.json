@@ -68,6 +68,16 @@
                                              "XXH3_128":  "650f35620423ae16c48cd2789cd6f5d4"
                                          }
                                      ]
+                        },
+                        {
+                            "version":  "v1.0.1",
+                            "release_date":  "2026-12-05",
+                            "file":  [
+                                         {
+                                             "path":  "{pluginsDir}/SYNC_Illumination/SYNC_Illumination.auf2",
+                                             "XXH3_128":  "e78b2268fc66beb6fa9cf7f83641410f"
+                                         }
+                                     ]
                         }
                     ]
     }

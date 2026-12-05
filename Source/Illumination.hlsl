@@ -4,7 +4,7 @@
 cbuffer Settings : register(b0) {
     float4 canvas;      // width, height, background brightness, lamp diameter
     float4 lamp;        // spread in pixels, glow strength, lamp kind, show off
-    float4 timing;      // normalized phase, duty cycle, random epoch, lamp count
+    float4 timing;      // normalized phase, lit fraction, reveal fraction, lamp count
     float4 modes;       // palette, lighting pattern, wire kind, wire width
     float4 wind;        // direction.xy, phase in radians, amplitude
     float4 preview;     // source extent.xy in texture UV coordinates
@@ -57,11 +57,20 @@ float lighting(uint index, float progress) {
     if (duty <= 0) return 0;
     if (pattern == 1) return phase < duty;
     if (pattern == 2) {
-        uint h = hashLamp(index + 137u + (uint)timing.z * 1657u);
-        return frac(phase + (h & 65535u) / 65536.0) < duty;
+        // Each lamp keeps its random phase across cycles, including when phase wraps.
+        float delay = (hashLamp(index + 137u) & 65535u) / 65536.0;
+        return frac(phase + delay) < duty;
     }
     if (pattern == 3) return frac(phase + (index & 1u) * 0.5) < min(duty, 0.5);
-    if (pattern == 4) return phase < duty && progress <= phase / duty;
+    if (pattern == 4) {
+        float reveal = timing.z;
+        if (phase >= duty) return 0;
+        if (phase >= reveal) return 1;
+        // With a hold, the final lamp lights when the hold starts. At zero hold,
+        // keep the original spacing so the final lamp still lights before cutoff.
+        float position = reveal < duty ? index / max(1, timing.w - 1) : progress;
+        return position <= phase / reveal;
+    }
     if (pattern == 5) {
         float tail = clamp(duty * 0.31, 0.035, 0.38);
         return 1 - smoothstep(0, tail, frac(phase - progress));

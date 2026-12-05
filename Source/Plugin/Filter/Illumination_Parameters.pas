@@ -12,7 +12,7 @@ const
   PathItemName = '軌跡データ';
   PathPresetItemName = '軌跡プリセット';
   CustomPathOption = 0;
-  CustomPathOptionName = '手描き（未編集時は星）';
+  CustomPathOptionName = '手書き';
 
 procedure RegisterParameters(EditPaths: TFilterItemButtonCallback2);
 // 項目はホストがコールバック中に更新する。読み取った値だけを描画側へ渡す。
@@ -31,7 +31,7 @@ var
   PathData: TFILTER_ITEM_STRING;
   HidePathData: TFILTER_ITEM_HIDE_RULE;
   Brightness, Spacing, SizeItem, Intensity, Spread, Speed, OnTime, OffTime, Offset,
-    WireWidth, WindSpeed, WindDirection, WindAmount: TFILTER_ITEM_TRACK;
+    HoldTime, WireWidth, WindSpeed, WindDirection, WindAmount: TFILTER_ITEM_TRACK;
   ShowOff: TFILTER_ITEM_CHECK;
   PathPreset, LampKind, ColorMode, LightingMode, WireKind: TFILTER_ITEM_SELECT;
   // ホストは選択肢と名前を参照するため、どちらも DLL の寿命中は保持する。
@@ -100,6 +100,7 @@ begin
   AddSelect(LightingMode, '点灯パターン', 0, @LightOptions[0]);
   AddTrack(Speed, '点灯速度 (秒)', 1, 0.01, 20, 0.01);
   AddTrack(OnTime, '点灯時間 (秒)', 0.65, 0, 60, 0.01);
+  AddTrack(HoldTime, '順次点灯の維持時間 (秒)', 1, 0, 60, 0.01);
   AddTrack(OffTime, '消灯時間 (秒)', 0.35, 0, 60, 0.01);
   AddTrack(Offset, '時間オフセット (秒)', 0, -60, 60, 0.01);
 
@@ -142,6 +143,7 @@ begin
   Result.Spread := Track(Spread);
   Result.Speed := Track(Speed);
   Result.OnTime := Track(OnTime);
+  Result.HoldTime := Track(HoldTime);
   Result.OffTime := Track(OffTime);
   Result.Offset := Track(Offset);
   Result.WireWidth := Track(WireWidth);

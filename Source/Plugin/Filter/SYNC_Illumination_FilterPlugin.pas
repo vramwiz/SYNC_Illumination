@@ -10,7 +10,7 @@ uses AviUtl2FilterTypes;
 
 const
   ILLUMINATION_REQUIRED_VERSION = 2011600;
-  ILLUMINATION_VERSION = 'v1.0.0';
+  ILLUMINATION_VERSION = 'v1.0.1';
 
 // DLL 所有の登録情報を返す。ホストは解放しない。
 function GetIlluminationFilterTable: PFILTER_PLUGIN_TABLE;
@@ -94,6 +94,8 @@ end;
 
 procedure EditPathButton(Edit: PEDIT_SECTION; Obj: OBJECT_HANDLE;
   Effect, Item: LPCWSTR); cdecl;
+const
+  LegacyCustomPathOptionName = '手描き（未編集時は星）';
 var
   EffectHandle: Pointer;
   EffectID: Int64;
@@ -101,7 +103,7 @@ var
   Session: TIlluminationSession;
   Current: PAnsiChar;
   UseCustomPaths: Boolean;
-  CustomOptionText: UTF8String;
+  CustomOptionText, PresetOptionText: UTF8String;
   Previous, Updated: UTF8String;
   Paths: TIlluminationPaths;
   Background: TIlluminationPreview;
@@ -118,7 +120,9 @@ begin
       raise EInvalidOp.Create('軌跡プリセットを取得できませんでした。');
     // 編集 API の select 項目はエイリアスと同じく選択肢名を読み書きする。
     CustomOptionText := UTF8String(CustomPathOptionName);
-    UseCustomPaths := UTF8String(Current) = CustomOptionText;
+    PresetOptionText := UTF8String(Current);
+    UseCustomPaths := (PresetOptionText = CustomOptionText) or
+      (PresetOptionText = UTF8String(LegacyCustomPathOptionName));
     Current := Edit^.GetObjectItemValue(Obj, Effect, PathItemName);
     Previous := UTF8String(Current);
     Paths := nil;
@@ -155,13 +159,13 @@ begin
     if (Updated <> Previous) and
       not Edit^.SetObjectItemValue(Obj, Effect, PathItemName, PAnsiChar(Updated)) then
       raise EInvalidOp.Create('軌跡を AviUtl2 へ保存できませんでした。');
-    if not UseCustomPaths and
+    if (PresetOptionText <> CustomOptionText) and
       not Edit^.SetObjectItemValue(Obj, Effect, PathPresetItemName, PAnsiChar(CustomOptionText)) then
     begin
       if (Updated <> Previous) and
         not Edit^.SetObjectItemValue(Obj, Effect, PathItemName, PAnsiChar(Previous)) then
-        raise EInvalidOp.Create('手描きに切り替えられず、以前の軌跡も復元できませんでした。');
-      raise EInvalidOp.Create('軌跡プリセットを手描きに切り替えられませんでした。');
+        raise EInvalidOp.Create('「手書き」に切り替えられず、以前の軌跡も復元できませんでした。');
+      raise EInvalidOp.Create('軌跡プリセットを「手書き」に切り替えられませんでした。');
     end;
   except
     on E: Exception do

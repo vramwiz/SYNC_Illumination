@@ -460,8 +460,7 @@ end;
 function MakeConstants(const Settings: TIlluminationSettings; Time: Double;
   Width, Height, LampCount: Integer): TConstants;
 var
-  Cycle, Clock, Phase: Double;
-  Epoch: Int64;
+  LitTime, Cycle, Clock, Phase: Double;
 begin
   Result := Default(TConstants);
   if IsNan(Time) or IsInfinite(Time) then Time := 0;
@@ -473,24 +472,26 @@ begin
   Result.Lamp[1] := Settings.Intensity;
   Result.Lamp[2] := Settings.LampKind;
   Result.Lamp[3] := Ord(Settings.ShowOff);
-  Cycle := Settings.OnTime + Settings.OffTime;
-  if Cycle > 0 then Result.Timing[1] := Settings.OnTime / Cycle
+  LitTime := Settings.OnTime;
+  if Settings.LightingMode = SequentialLightingMode then
+    LitTime := LitTime + Settings.HoldTime;
+  Cycle := LitTime + Settings.OffTime;
+  if Cycle > 0 then
+  begin
+    Result.Timing[1] := LitTime / Cycle;
+    Result.Timing[2] := Settings.OnTime / Cycle;
+  end
   else
   begin
     Cycle := 1;
     Result.Timing[1] := 1;
+    Result.Timing[2] := 1;
   end;
   Clock := (Time + Settings.Offset) / (Cycle * Settings.Speed);
-  // 負時刻と長時間のシークでも、位相・乱数の状態はフレームで決まる。
-  Epoch := Trunc(Clock);
-  Phase := Clock - Epoch;
-  if Phase < 0 then
-  begin
-    Dec(Epoch);
-    Phase := Phase + 1;
-  end;
+  // 時間オフセットで負時刻になっても、位相を周期内に戻す。
+  Phase := Frac(Clock);
+  if Phase < 0 then Phase := Phase + 1;
   Result.Timing[0] := Phase;
-  Result.Timing[2] := Epoch and $FF;
   Result.Timing[3] := LampCount;
   Result.Modes[0] := Settings.ColorMode;
   Result.Modes[1] := Settings.LightingMode;
